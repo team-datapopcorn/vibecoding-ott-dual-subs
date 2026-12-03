@@ -62,6 +62,8 @@
     inlineNotes: true,
     annotationDepth: 'medium',
     subLang: 'en', // 'en' = 영어 원문, 'ja' = 일본어 무료 베타(영어 자막을 AI 번역)
+    dub: 'off', // 'off' | 'ko'(아래 줄 한국어) | 'ja'(위 줄 일본어) — AI 더빙 실험
+    dubVoice: 'fish', // 'fish'(Fish Audio 무료 모델) | 'typecast'(하루 줄 수 제한)
   };
 
   // === AI 자막 생성·번역 (무료 베타) ===
@@ -86,6 +88,40 @@
   }
   const topTranslator = betaApi ? betaApi.createTranslator({ request: betaRequest, onChange: () => { renderEpoch += 1; } }) : null;
   const bottomTranslator = betaApi ? betaApi.createTranslator({ request: betaRequest, onChange: () => { renderEpoch += 1; } }) : null;
+
+  // === AI 더빙 (실험) ===
+  const dubApi = globalThis.OTTDualSubsDubBeta;
+  function dubPlan() {
+    if (settings.dub === 'ko') return linePlan.bottom ? { plan: linePlan.bottom, translator: bottomTranslator, lang: 'ko' } : null;
+    if (settings.dub === 'ja' && linePlan.top?.to === 'ja') return { plan: linePlan.top, translator: topTranslator, lang: 'ja' };
+    return null;
+  }
+  function dubItems(from, to) {
+    const target = dubPlan();
+    if (!target) return [];
+    const cues = sourceCues(target.plan.from);
+    const out = [];
+    for (let i = 0; i < cues.length; i++) {
+      const cue = cues[i];
+      if (cue.endTime <= from) continue;
+      if (cue.startTime >= to) break;
+      const raw = target.plan.kind === 'real' ? cue.text : target.translator?.textAt(i);
+      const text = dubApi ? dubApi.cleanText(raw) : '';
+      if (!text) continue;
+      out.push({ key: target.lang + ':' + cue.startTime.toFixed(2) + ':' + text, text, start: cue.startTime, end: cue.endTime });
+    }
+    return out;
+  }
+  const dubber = dubApi ? dubApi.createDubber({
+    request: betaRequest,
+    getVideo: () => videoEl,
+    getItems: dubItems,
+    onChange: () => { renderEpoch += 1; },
+  }) : null;
+  function syncDub() {
+    if (!dubber) return;
+    dubber.setLang(isEnabled && dubPlan() ? dubPlan().lang : '', settings.dubVoice);
+  }
 
   function betaLang() {
     return betaApi && betaApi.isBetaLang(settings.subLang) ? settings.subLang : '';
@@ -119,6 +155,7 @@
     if (!annotationsAllowed()) annotationController?.clear();
     syncOne(topTranslator, linePlan.top);
     syncOne(bottomTranslator, linePlan.bottom);
+    syncDub();
     renderEpoch += 1;
   }
 
@@ -138,14 +175,21 @@
         : 'AI 자막을 쓸 수 없어요';
     }
     if (status.state === 'error' || status.state === 'partial') return `AI 자막 일부 실패 (${status.done}/${status.total})`;
-    if (status.state === 'ready') return plan.to === 'ja' ? '' : 'AI 생성 자막';
+    if (status.state === 'ready') return '';
     return '';
   }
 
   function betaBadgeText() {
+    const dubStatus = dubber ? dubber.status() : null;
+    const dubText = dubStatus?.lang
+      ? dubStatus.state === 'loading' ? 'AI 더빙 준비 중'
+        : dubStatus.state === 'limit' ? '오늘 AI 더빙 한도에 도달했어요'
+        : dubStatus.state === 'error' ? 'AI 더빙 일부 실패' : ''
+      : '';
     const parts = [
       aiStatusText(linePlan.top, topTranslator?.status()),
       aiStatusText(linePlan.bottom, bottomTranslator?.status()),
+      dubText,
     ].filter(Boolean);
     return [...new Set(parts)].join(' · ');
   }
@@ -507,6 +551,7 @@
   }
 
   function disableDualSubs() {
+    dubber?.reset();
     annotationController?.destroy(); annotationController = null;
     isEnabled = false;
     loadRequestId += 1;
@@ -794,6 +839,10 @@
     let lastEn = null;
     let lastAnnotationCue = '';
     let lastEpoch = -1;
+    let lastWaiting = false;
+    let lastBadgeText = '';
+    let badgeShownAt = 0;
+    let lastShowBadge = null;
     const indexCache = { en: { cue: null, index: -1 }, ko: { cue: null, index: -1 } };
 
     function cueIndex(lang, cue) {
@@ -838,16 +887,24 @@
         enTextEl.style.opacity = top.pending ? '0.7' : '1';
         lastEn = top.text;
       }
+      // 상태 표시는 지금 줄이 아직 준비 안 됐을 때나, 한도·오류가 생긴 직후 5초만 보여 준다(몰입 방해 방지).
+      const waiting = top.pending || bottom.pending;
+      if (epochChanged || waiting !== lastWaiting) {
+        const badgeNow = betaBadgeText();
+        if (badgeNow !== lastBadgeText) { lastBadgeText = badgeNow; badgeShownAt = performance.now(); }
+      }
+      const showBadge = Boolean(lastBadgeText) && (waiting || performance.now() - badgeShownAt < 5000);
+      if (betaBadgeEl && showBadge !== lastShowBadge) {
+        betaBadgeEl.textContent = lastBadgeText;
+        betaBadgeEl.style.display = showBadge ? 'block' : 'none';
+        lastShowBadge = showBadge;
+      }
+      lastWaiting = waiting;
       if (epochChanged) {
         lastEpoch = renderEpoch;
         // 영어 표현 주석은 실제 영어·한국어 자막이 있고 위 줄이 영어일 때만 보인다.
         const annotationHost = document.getElementById('dual-sub-annotations');
         if (annotationHost) annotationHost.style.display = annotationsAllowed() ? '' : 'none';
-        if (betaBadgeEl) {
-          const badge = betaBadgeText();
-          betaBadgeEl.textContent = badge;
-          betaBadgeEl.style.display = badge ? 'block' : 'none';
-        }
       }
 
       if (annotationsAllowed()) {
@@ -860,6 +917,7 @@
       } else {
         lastAnnotationCue = '';
       }
+      dubber?.tick();
       animFrameId = requestAnimationFrame(render);
     }
 
@@ -923,6 +981,7 @@
     if (newVideo && !newVideo.__dualSubHooked) {
       newVideo.__dualSubHooked = true;
       newVideo.addEventListener('playing', () => tryAutoEnable('playing'));
+      newVideo.addEventListener('seeking', () => dubber?.onSeek());
     }
     if(autoEnable&&!isEnabled&&!hasEnoughTracks())createWaitingIndicator();
   });

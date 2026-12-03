@@ -12,8 +12,8 @@
    else if(config.permissionGranted===false){connection='API 권한 필요';tone='error';}
    else if(!config.inlineAI){connection='AI 자동 생성 꺼짐';tone='off';}
    else if(d.lastOutcome==='error'){connection=errors[d.lastErrorCode]||'AI 오류';tone='error';}
-   else if(d.lastSuccessAt){connection='AI 응답 확인';tone='success';}
-   else {connection='AI 설정됨';tone='ready';}
+   else if(d.lastSuccessAt){connection=config.provider==='server'?'ChatGPT 응답 확인':'AI 응답 확인';tone='success';}
+   else {connection=config.provider==='server'?'ChatGPT 서버 연결':'AI 설정됨';tone='ready';}
   }
   let action={idle:'대기',checking:'사전 확인',dictionary:'사전 재사용',filtered:'선별 제외',requesting:'AI 생성 중…',generated:'새 AI 주석',cache:'생성 결과 재사용',gap:'자막 대기',tracks:'자막 준비',disabled:'주석 꺼짐',busy:'다른 대사 생성 중',missing:'API 키 필요',off:'자동 생성 꺼짐',hidden:'주석 여백 부족',empty:'표시할 표현 없음',error:errors[activity.errorCode]||'오류 확인'}[code]||'대기';
   if(code==='tracks')action+=' '+Math.min(2,activity.count||0)+'/2';
@@ -22,7 +22,8 @@
   if(code==='requesting'||(code==='busy'&&d.inFlight>0))tone='loading';
   if(code==='error')tone='error';
   const lines=[connection+' · 깊이 '+depthName(depth),action];
-  if(config?.configured&&!d.lastSuccessAt)lines.push('API 키 등록은 확인했지만, 실제 AI 응답 성공은 아직 확인되지 않았습니다.');
+  if(config?.provider==='server')lines.push('Gemini 키 없이 데이터팝콘 서버의 ChatGPT(gpt-5.4-mini)로 표현을 설명합니다. 하루 400대사까지 무료.');
+  else if(config?.configured&&!d.lastSuccessAt)lines.push('API 키 등록은 확인했지만, 실제 AI 응답 성공은 아직 확인되지 않았습니다.');
   if(d.attempts!==undefined)lines.push('현재 서비스 워커: 실제 요청 '+d.attempts+' · 성공 '+(d.successes||0)+' · 실패 '+(d.failures||0));
   if(metrics.dictionaryHits!==undefined)lines.push('이 화면 사전 재사용 '+metrics.dictionaryHits+'회 (이용권 잔여 횟수 아님)');
   if(d.lastHttpStatus)lines.push('최근 HTTP '+d.lastHttpStatus);

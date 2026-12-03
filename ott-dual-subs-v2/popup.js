@@ -6,6 +6,43 @@ document.addEventListener('DOMContentLoaded', async () => {
     const view=OTTDualSubsAnnotationStatus.describe(response,{code:'idle'},response.depth||'medium');
     aiStatusLine.textContent=view.connection+' · '+view.depth;aiStatusLine.title=view.title;
   });
+  // --- 오늘 무료 사용량 (남은 비율) ---
+  const quotaRows = document.getElementById('quota-rows');
+  const quotaReset = document.getElementById('quota-reset');
+  const QUOTA_LABELS = [
+    ['translate', '자막 AI 번역'],
+    ['explain', '표현 설명 · ChatGPT'],
+    ['fish', '더빙 · Fish 무료'],
+    ['typecast', '더빙 · Typecast'],
+  ];
+  function quotaColor(pct) { return pct > 50 ? '#4caf50' : pct > 20 ? '#FFD54F' : '#ef5350'; }
+  function renderQuota(res) {
+    quotaRows.textContent = '';
+    if (!res?.ok || !res.quota) { quotaRows.textContent = '사용량을 불러오지 못했어요.'; return; }
+    for (const [kind, label] of QUOTA_LABELS) {
+      const q = res.quota[kind];
+      if (!q) continue;
+      const pct = q.left <= 0 ? 0 : Math.max(1, Math.floor((q.left / q.limit) * 100));
+      const row = document.createElement('div');
+      row.style.margin = '5px 0';
+      const head = document.createElement('div');
+      head.style.cssText = 'display:flex;justify-content:space-between';
+      const name = document.createElement('span'); name.textContent = label;
+      const val = document.createElement('span'); val.textContent = pct + '% 남음'; val.style.color = quotaColor(pct); val.style.fontWeight = '700';
+      val.title = '오늘 ' + q.used.toLocaleString() + '줄 사용 · 하루 ' + q.limit.toLocaleString() + '줄';
+      head.append(name, val);
+      const bar = document.createElement('div');
+      bar.style.cssText = 'height:4px;background:#2a3346;border-radius:2px;margin-top:3px;overflow:hidden';
+      const fill = document.createElement('div');
+      fill.style.cssText = 'height:100%;border-radius:2px;width:' + pct + '%;background:' + quotaColor(pct);
+      bar.append(fill);
+      row.append(head, bar);
+      quotaRows.append(row);
+    }
+    quotaReset.textContent = '매일 자정(한국 시간)에 다시 채워져요';
+  }
+  chrome.runtime.sendMessage({ type: 'GET_QUOTA' }, (res) => { void chrome.runtime.lastError; renderQuota(res); });
+
   // --- DOM 참조 ---
   const statusDot = document.getElementById('status-dot');
   const statusText = document.getElementById('status-text');
@@ -31,6 +68,16 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   const inlineNotes = document.getElementById('inline-notes');
   const subLangSelect = document.getElementById('sub-lang');
+  const dubSelect = document.getElementById('dub-lang');
+  const dubVoiceSelect = document.getElementById('dub-voice');
+  async function saveDub() {
+    const patch = { dub: dubSelect.value, dubVoice: dubVoiceSelect.value };
+    const saved = await chrome.storage.local.get('dualSettings');
+    await chrome.storage.local.set({ dualSettings: { ...(saved.dualSettings || {}), ...patch } });
+    if (preferenceTab) chrome.tabs.sendMessage(preferenceTab.id, { type: 'UPDATE_SETTINGS', settings: patch }, () => void chrome.runtime.lastError);
+  }
+  dubSelect.addEventListener('change', saveDub);
+  dubVoiceSelect.addEventListener('change', saveDub);
   const subLangStatus = document.getElementById('sub-lang-status');
   subLangSelect.addEventListener('change', async () => {
     const saved = await chrome.storage.local.get('dualSettings');
@@ -48,6 +95,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     depthSelect.value=['strong','medium','weak'].includes(st?.annotationDepth)?st.annotationDepth:'medium';
     inlineNotes.checked = st?.inlineNotes !== false;
     subLangSelect.value = st?.subLang === 'ja' ? 'ja' : 'en';
+    dubSelect.value = ['ko', 'ja'].includes(st?.dub) ? st.dub : 'off';
+    dubVoiceSelect.value = st?.dubVoice === 'typecast' ? 'typecast' : 'fish';
     if (st) {
       if (st.enFontSize) { enSizeSlider.value = st.enFontSize; enSizeVal.textContent = st.enFontSize + 'px'; }
       if (st.koFontSize) { koSizeSlider.value = st.koFontSize; koSizeVal.textContent = st.koFontSize + 'px'; }
@@ -188,6 +237,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       inlineNotes: inlineNotes.checked,
       annotationDepth: depthSelect.value,
       subLang: subLangSelect.value,
+      dub: dubSelect.value,
+      dubVoice: dubVoiceSelect.value,
     };
     chrome.storage.local.set({ dualSettings: settings });
     chrome.tabs.sendMessage(tab.id, { type: 'UPDATE_SETTINGS', settings }, () => void chrome.runtime.lastError);

@@ -146,7 +146,7 @@
 <body>
   <div class="header">
     <h1>OTT 이중자막</h1>
-    <p>한국어 + 영어 · 日本語 · 없는 자막은 AI로 생성</p>
+    <p>한국어 + 영어 · 日本語 · AI 더빙(실험)</p>
   </div>
 
   <div class="content">
@@ -158,6 +158,11 @@
     </div>
 
 <div class="status-bar" style="display:block"><strong style="font-size:12px">AI · 주석 상태</strong><p id="ai-status-line" style="font-size:11px;line-height:1.5;margin-top:5px;color:#b8c3d7">설정 확인 중…</p></div>
+    <!-- 오늘 무료 사용량 -->
+    <div class="status-bar" id="quota-card" style="display:block">
+      <div style="display:flex;justify-content:space-between;align-items:baseline"><strong style="font-size:12px">오늘 무료 사용량</strong><span id="quota-reset" style="font-size:10px;color:#8b96a8"></span></div>
+      <div id="quota-rows" style="margin-top:6px;font-size:11px;color:#b8c3d7">불러오는 중…</div>
+    </div>
     <!-- 이중자막 ON/OFF -->
     <div class="toggle-card">
       <div class="toggle-row">
@@ -178,12 +183,27 @@
     <div class="toggle-card" id="lang-card" style="padding:12px">
       <div style="display:flex;justify-content:space-between;align-items:center"><label for="sub-lang" style="font-size:13px;font-weight:700">위 줄 언어</label><span style="font-size:10px;color:#FFD54F;border:1px solid #FFD54F;border-radius:10px;padding:1px 7px">AI 자막 무료 베타</span></div>
       <select id="sub-lang" style="width:100%;background:#0d1117;color:#e0e0e0;border:1px solid #444;border-radius:5px;padding:7px;margin:7px 0 4px">
-        <option value="en" selected>English · 영어 (없으면 AI 생성)</option>
-        <option value="ja">日本語 · 일본어 (AI 번역)</option>
+        <option value="en" selected>English · 영어 (원문 자막)</option>
+        <option value="ja">日本語 · 일본어 (영어 자막을 AI 번역)</option>
       </select>
       <p id="sub-lang-status" style="font-size:11px;color:#9be7a8;line-height:1.5;margin:2px 0"></p>
-      <p style="font-size:10px;color:#a4afc0;line-height:1.5;margin-top:4px">작품에 영어나 한국어 자막이 없으면 있는 자막을 AI로 번역해 빈 줄을 채워요. 일본어를 고르면 영어(없으면 한국어) 자막을 일본어로 바꿔 보여줘요. 이때만 자막 문장을 데이터팝콘 번역 서버(Google Gemini)로 보내고, 만든 자막은 브라우저와 서버에 저장해 다시 만들지 않아요. 베타 기간 무료, 하루 한도가 있어요.</p>
+      <p style="font-size:10px;color:#a4afc0;line-height:1.5;margin-top:4px">위 줄에는 작품이 주는 실제 영어 자막만 보여줘요. 영어 자막이 없는 작품은 위 줄을 비워 둬요. 한국어 자막이 없으면 영어 자막을 AI로 번역해 아래 줄을 채우고, 일본어를 고르면 영어 자막을 일본어로 바꿔 보여줘요. 이때만 자막 문장을 데이터팝콘 번역 서버(Google Gemini)로 보내고, 만든 자막은 브라우저와 서버에 저장해 다시 만들지 않아요. 베타 기간 무료, 하루 한도가 있어요.</p>
     </div>
+    <!-- AI 더빙 (실험) -->
+    <div class="toggle-card" id="dub-card" style="padding:12px">
+      <div style="display:flex;justify-content:space-between;align-items:center"><label for="dub-lang" style="font-size:13px;font-weight:700">AI 더빙</label><span style="font-size:10px;color:#FFD54F;border:1px solid #FFD54F;border-radius:10px;padding:1px 7px">실험</span></div>
+      <select id="dub-lang" style="width:100%;background:#0d1117;color:#e0e0e0;border:1px solid #444;border-radius:5px;padding:7px;margin:7px 0 4px">
+        <option value="off" selected>끄기</option>
+        <option value="ko">한국어 더빙 (아래 줄 자막을 읽어요)</option>
+        <option value="ja">日本語 더빙 (위 줄이 일본어일 때)</option>
+      </select>
+      <select id="dub-voice" style="width:100%;background:#0d1117;color:#e0e0e0;border:1px solid #444;border-radius:5px;padding:7px;margin:0 0 4px">
+        <option value="fish" selected>목소리: Fish Audio 무료 모델</option>
+        <option value="typecast">목소리: Typecast (하루 150줄)</option>
+      </select>
+      <p style="font-size:10px;color:#a4afc0;line-height:1.5;margin-top:4px">자막 문장을 AI 음성으로 읽어 줘요. 원래 목소리는 지울 수 없어서, 더빙이 나오는 동안 영상 소리를 25%로 낮춰요. 켜면 자막 문장이 데이터팝콘 서버를 거쳐 고른 음성 서비스(Fish Audio 또는 Typecast)로 전송돼요.</p>
+    </div>
+
     <!-- 자막 설정 -->
     <div class="section-title">자막 설정</div>
     <div class="settings-grid">
@@ -222,7 +242,7 @@
       <label for="annotation-depth" style="font-size:11px;color:#b8c3d7">주석 깊이</label><select id="annotation-depth" style="width:100%;background:#0d1117;color:#e0e0e0;border:1px solid #444;border-radius:5px;padding:7px;margin:5px 0"><option value="strong">강 · 모든 대사</option><option value="medium" selected>중 · 주요 표현 (추천)</option><option value="weak">약 · 전문용어 위주</option></select>
       <p style="font-size:10px;color:#a4afc0;line-height:1.5;margin:3px 0">저장된 표현은 먼저 사전에서 재사용해요.</p>
       <button class="dl-btn" id="study-settings">표현 사전 · AI 설정</button>
-      <p style="font-size:10px;color:#a4afc0;line-height:1.5;margin-top:6px">사전 표현은 바로 재사용해요. 새 표현만 선택한 깊이에 따라 생성하며, AI 연결·자동 전송 동의와 제공자 요금이 별도로 필요해요.</p>
+      <p style="font-size:10px;color:#a4afc0;line-height:1.5;margin-top:6px">사전 표현은 바로 재사용해요. 새 표현은 데이터팝콘 서버의 ChatGPT가 설명해요(하루 400대사 무료). 영어·한국어 자막이 모두 있는 작품에서 대사 문장만 보내고, 이 스위치를 끄면 보내지 않아요. 본인 Gemini 키를 연결하면 그 키를 먼저 써요.</p>
     </div>
     <!-- 다운로드 (접을 수 있음) -->
     <div class="collapsible">
@@ -237,7 +257,7 @@
     </div>
   </div>
 
-  <div class="footer">v2.5.0 · 쿠팡플레이 / 넷플릭스 지원</div>
+  <div class="footer">v2.6.0 · 쿠팡플레이 / 넷플릭스 지원</div>
 
   <script src="converter.js"></script>
   <script src="annotation-status.js"></script>

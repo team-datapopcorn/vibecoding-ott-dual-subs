@@ -505,6 +505,38 @@
     }
   }
 
+  // Gemini 키가 없으면 데이터팝콘 서버(ChatGPT)로 대신 설명을 받는다. 키는 서버에만 있다.
+  const SERVER_EXPLAIN_URL = 'https://ott-api.datapopcorn.ai/v1/explain';
+  async function requestServer(prompt) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    try {
+      const beta = globalThis.OTTDualSubsTranslateBeta;
+      const iid = beta && beta.installId ? await beta.installId(chromeApi.storage.local) : '';
+      const version = chromeApi.runtime && chromeApi.runtime.getManifest ? chromeApi.runtime.getManifest().version : '';
+      const response = await fetch(SERVER_EXPLAIN_URL, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ v: version, iid, prompt }),
+        signal: controller.signal,
+      });
+      let data = null;
+      try { data = await response.json(); } catch {}
+      if (!response.ok || !data || data.ok !== true || typeof data.text !== 'string') {
+        const serverCode = data && typeof data.code === 'string' ? data.code : '';
+        const code = serverCode === 'USER_LIMIT' || serverCode === 'DAILY_LIMIT' ? 'QUOTA_ERROR' : providerCodeForStatus(safeHttpStatus(response.status) || 500);
+        throw Object.assign(new Error('server'), { code, httpStatus: safeHttpStatus(response.status), serverCode });
+      }
+      return { text: data.text, cached: data.cached === true };
+    } catch (error) {
+      if (error && error.name === 'AbortError') throw Object.assign(new Error('timeout'), { code: 'TIMEOUT', httpStatus: null });
+      if (error && isSafeProviderCode(error.code)) throw error;
+      throw Object.assign(new Error('server'), { code: 'PROVIDER_ERROR', httpStatus: null });
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
   async function explain(message, sender) {
     if (!isSupportedContentSender(sender)) return responseError('UNSUPPORTED_SENDER', '지원되는 OTT 페이지에서만 사용할 수 있습니다.');
     const input=validateInput(message?.payload);if(!input.ok)return input.error;
@@ -532,11 +564,9 @@
     } catch {
       return responseError('STORAGE_ERROR', '학습 설정을 읽지 못했습니다. 설정 페이지에서 다시 저장해주세요.');
     }
-    if (!state.apiKey) {
-      return responseError('CONFIG_MISSING', 'Gemini API 키를 설정 페이지에서 연결해주세요.');
-    }
+    const useServer = !state.apiKey;
 
-    const key = cacheKey(state.config, state.apiKey, input.values);
+    const key = cacheKey(state.config, state.apiKey || 'datapopcorn-server', input.values);
     const cached = cacheGet(key);
     if (cached) return { ok: true, explanation: cached, source: 'gemini', cached: true };
 
@@ -550,12 +580,20 @@
     inFlightCount += 1;
     const startedAt = beginDiagnosticAttempt();
     try {
-      const responseJson = await requestGemini(state.config.model, state.apiKey, buildPrompt(input.values, state.config));
+      const prompt = buildPrompt(input.values, state.config);
+      const responseJson = useServer ? null : await requestGemini(state.config.model, state.apiKey, prompt);
+      const serverAnswer = useServer ? await requestServer(prompt) : null;
       if (epochAtStart !== configEpoch) {
         finishDiagnosticAttempt(startedAt, { outcome: 'cancelled', errorCode: 'CONFIG_CHANGED' });
         return responseError('CONFIG_CHANGED', 'AI 연결 설정이 바뀌었습니다. 다시 요청해주세요.');
       }
-      const parsed = parseJsonRobust(extractResponseText(responseJson));
+      const parsed = parseJsonRobust(useServer ? serverAnswer.text : extractResponseText(responseJson));
+      if (parsed && Array.isArray(parsed.phrases) && parsed.phrases.length === 0) {
+        finishDiagnosticAttempt(startedAt, { outcome: 'empty', success: true });
+        return { ok: true, source: 'filtered', notes: [], reason: 'no_matching_expression' };
+      }
+      // ChatGPT 구조화 출력은 선택 칸(kind·sense·annotation)을 빈 문자열로 채울 수 있어서 비어 있으면 뺀다.
+      if (parsed && Array.isArray(parsed.phrases)) for (const phrase of parsed.phrases) { if (phrase && typeof phrase === 'object') for (const field of ['annotation', 'kind', 'sense']) if (typeof phrase[field] === 'string' && !phrase[field].trim()) delete phrase[field]; }
       let explanation = validateExplanation(parsed, state.apiKey);
       if (!explanation) {
         finishDiagnosticAttempt(startedAt, { outcome: 'error', errorCode: 'INVALID_RESPONSE', failure: true });
@@ -567,6 +605,7 @@
         const text=norm(phrase.expression);
         if(!text || !line.includes(text))return false;
         if(input.values.depth==='strong')return true;
+        if(!input.values.candidates.length)return true;
         return input.values.candidates.some(candidate=>norm(candidate)===text || norm(candidate).includes(text) || text.includes(norm(candidate)));
       });
       if(!explanation.phrases.length) {
@@ -597,7 +636,8 @@
     }
     try {
       const state = await readConfig();
-      return { ok: true, configured: Boolean(state.apiKey), permissionGranted: await permissionGranted(), inlineAI: state.config.inlineAI, depth: await readDepth(), diagnostics: diagnosticsSnapshot() };
+      const server = !state.apiKey;
+      return { ok: true, configured: true, provider: server ? 'server' : 'gemini', permissionGranted: server ? true : await permissionGranted(), inlineAI: server ? true : state.config.inlineAI, depth: await readDepth(), diagnostics: diagnosticsSnapshot() };
     } catch {
       return responseError('STORAGE_ERROR', '학습 설정 상태를 읽지 못했습니다.');
     }
