@@ -156,6 +156,13 @@
     return id;
   }
 
+  // 동시에 첫 요청이 여러 개 나가도 설치 ID는 하나만 만든다.
+  let installIdPromise = null;
+  function installId(storage) {
+    if (!installIdPromise) installIdPromise = getInstallId(storage).catch((error) => { installIdPromise = null; throw error; });
+    return installIdPromise;
+  }
+
   async function rememberCache(storage, key, lines) {
     const saved = await storage.get(CACHE_INDEX);
     const index = Array.isArray(saved[CACHE_INDEX]) ? saved[CACHE_INDEX].filter((k) => k !== key) : [];
@@ -178,7 +185,7 @@
     const cached = await storage.get(key);
     if (Array.isArray(cached[key]) && cached[key].length === safe.length) return { ok: true, lines: cached[key], cached: true };
 
-    const iid = await getInstallId(storage);
+    const iid = await installId(storage);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 25000);
     try {
@@ -217,15 +224,16 @@
   function planLines({ koReal, enReal, subLang }) {
     const top = subLang === 'ja' ? 'ja' : 'en';
     let topPlan = null;
-    if (top === 'en') topPlan = enReal ? { kind: 'real', from: 'en' } : koReal ? { kind: 'ai', from: 'ko', to: 'en' } : null;
-    else topPlan = enReal ? { kind: 'ai', from: 'en', to: 'ja' } : koReal ? { kind: 'ai', from: 'ko', to: 'ja' } : null;
+    // 위 줄은 실제 영어 자막이 있을 때만 쓴다. 한국어 자막을 거꾸로 번역한 영어·일본어는 실제 대사와 달라서 쓰지 않는다(2026-11-22 결정).
+    if (top === 'en') topPlan = enReal ? { kind: 'real', from: 'en' } : null;
+    else topPlan = enReal ? { kind: 'ai', from: 'en', to: 'ja' } : null;
     const bottomPlan = koReal ? { kind: 'real', from: 'ko' } : enReal ? { kind: 'ai', from: 'en', to: 'ko' } : null;
     return { top: topPlan, bottom: bottomPlan };
   }
 
   const api = {
     API_URL, LANGS, CHUNK_SIZE, isBetaLang, isPair, hashKey, cacheKey, buildChunks, chunkLines, orderChunks,
-    createTranslator, handleTranslate, detectLang, planLines,
+    createTranslator, handleTranslate, detectLang, planLines, installId,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.OTTDualSubsTranslateBeta = api;

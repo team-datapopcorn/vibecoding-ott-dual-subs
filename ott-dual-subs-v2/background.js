@@ -241,7 +241,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 });
 
-importScripts('credential-reload.js', 'phrase-dictionary.js', 'study-ai.js', 'translate-beta.js');
+importScripts('credential-reload.js', 'phrase-dictionary.js', 'study-ai.js', 'translate-beta.js', 'dub-beta.js');
 
 // 다른 언어 자막 무료 베타: 콘텐츠 스크립트의 번역 요청을 서버로 중계하고 결과를 로컬 캐시한다.
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -252,5 +252,29 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     fetchImpl: (...args) => fetch(...args),
     version: chrome.runtime.getManifest().version,
   }).then(sendResponse, () => sendResponse({ ok: false, code: 'INTERNAL_ERROR' }));
+  return true;
+});
+
+// AI 더빙 (실험): 자막 한 줄을 서버에서 음성으로 받아 콘텐츠 스크립트에 base64로 넘긴다.
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type !== 'DUB_LINE') return false;
+  if (!sender.tab) { sendResponse({ ok: false, code: 'FORBIDDEN' }); return false; }
+  globalThis.OTTDualSubsDubBeta.handleDub(message, {
+    fetchImpl: (...args) => fetch(...args),
+    getInstallId: () => globalThis.OTTDualSubsTranslateBeta.installId(chrome.storage.local),
+    version: chrome.runtime.getManifest().version,
+  }).then(sendResponse, () => sendResponse({ ok: false, code: 'INTERNAL_ERROR' }));
+  return true;
+});
+
+// 오늘 무료 사용량: 팝업이 열릴 때 서버에서 남은 비율을 받아 온다(설치 ID만 보낸다).
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type !== 'GET_QUOTA') return false;
+  if (sender.id !== chrome.runtime.id) { sendResponse({ ok: false, code: 'FORBIDDEN' }); return false; }
+  (async () => {
+    const iid = await globalThis.OTTDualSubsTranslateBeta.installId(chrome.storage.local);
+    const response = await fetch('https://ott-api.datapopcorn.ai/v1/quota?iid=' + encodeURIComponent(iid));
+    return response.ok ? response.json() : { ok: false, code: 'HTTP_' + response.status };
+  })().then(sendResponse, () => sendResponse({ ok: false, code: 'NETWORK' }));
   return true;
 });

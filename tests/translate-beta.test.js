@@ -25,9 +25,9 @@ test('only Japanese is offered as a top-line choice; generation pairs are limite
   assert.equal(beta.isPair('ja', 'en'), false);
 });
 
-test('Korean-only content gets AI English on top and real Korean below', () => {
-  assert.deepEqual(beta.planLines({ koReal: true, enReal: false, subLang: 'en' }), { top: { kind: 'ai', from: 'ko', to: 'en' }, bottom: { kind: 'real', from: 'ko' } });
-  assert.deepEqual(beta.planLines({ koReal: true, enReal: false, subLang: 'ja' }), { top: { kind: 'ai', from: 'ko', to: 'ja' }, bottom: { kind: 'real', from: 'ko' } });
+test('Korean-only content never back-translates Korean into English or Japanese', () => {
+  assert.deepEqual(beta.planLines({ koReal: true, enReal: false, subLang: 'en' }), { top: null, bottom: { kind: 'real', from: 'ko' } });
+  assert.deepEqual(beta.planLines({ koReal: true, enReal: false, subLang: 'ja' }), { top: null, bottom: { kind: 'real', from: 'ko' } });
 });
 
 test('English-only content gets AI Korean below; both real means no AI unless Japanese', () => {
@@ -135,4 +135,13 @@ test('service worker handler rejects bad input and surfaces server codes', async
   assert.equal((await beta.handleTranslate({ lang: 'es', lines: ['x'] }, { storage, fetchImpl })).code, 'UNSUPPORTED_LANG');
   assert.equal((await beta.handleTranslate({ lang: 'ja', lines: [] }, { storage, fetchImpl })).code, 'BAD_LINES');
   assert.equal((await beta.handleTranslate({ lang: 'ja', lines: ['x'] }, { storage, fetchImpl })).code, 'DAILY_LIMIT');
+});
+
+test('install id is created once even when first requests race', async () => {
+  const data = {};
+  let sets = 0;
+  const storage = { async get(k) { await new Promise((r) => setTimeout(r, 5)); return k in data ? { [k]: data[k] } : {}; }, async set(o) { sets++; Object.assign(data, o); }, async remove() {} };
+  const [a, b] = await Promise.all([beta.installId(storage), beta.installId(storage)]);
+  assert.equal(a, b);
+  assert.ok(sets <= 1, 'install id written at most once');
 });

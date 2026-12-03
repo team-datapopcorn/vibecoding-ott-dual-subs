@@ -359,11 +359,14 @@
     }
 
     const candidates = candidateMatches.map((match) => match.text);
+    // 로컬 후보 목록에 없어도 4단어 이상 대사는 AI가 쓸 만한 표현을 직접 고르게 한다(2026-12-03, 표현이 너무 드물게 나와서).
+    const wordCount = current.english.split(/\s+/).filter((word) => /[A-Za-z]/.test(word)).length;
+    const openEnded = !candidates.length && !reused.length && wordCount >= 4;
     return {
-      eligible: candidates.length > 0,
+      eligible: candidates.length > 0 || openEnded,
       reused,
       candidates,
-      reason: candidates.length ? 'new useful collocation candidate found' : (reused.length ? 'only reusable phrases found' : 'no conservative candidate found'),
+      reason: candidates.length ? 'new useful collocation candidate found' : openEnded ? 'no local candidate; AI may pick one useful expression' : (reused.length ? 'only reusable phrases found' : 'no conservative candidate found'),
     };
   }
 
