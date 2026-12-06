@@ -145,3 +145,14 @@ test('install id is created once even when first requests race', async () => {
   assert.equal(a, b);
   assert.ok(sets <= 1, 'install id written at most once');
 });
+
+test('a real Netflix Japanese track is used before AI, and English shows while checking', () => {
+  assert.deepEqual(beta.planLines({ koReal: true, enReal: true, jaReal: true, subLang: 'ja' }).top, { kind: 'real', from: 'ja' });
+  assert.deepEqual(beta.planLines({ koReal: true, enReal: true, subLang: 'ja', pending: { ja: true } }).top, { kind: 'real', from: 'en' });
+  assert.deepEqual(beta.planLines({ koReal: true, enReal: true, subLang: 'ja', pending: {} }).top, { kind: 'ai', from: 'en', to: 'ja' });
+});
+
+test('Korean AI waits while a Netflix Korean track is being checked', () => {
+  assert.equal(beta.planLines({ koReal: false, enReal: true, subLang: 'en', pending: { ko: true } }).bottom, null);
+  assert.deepEqual(beta.planLines({ koReal: false, enReal: true, subLang: 'en', pending: {} }).bottom, { kind: 'ai', from: 'en', to: 'ko' });
+});
