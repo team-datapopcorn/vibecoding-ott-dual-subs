@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "OTT 이중자막 (Dual Subs)",
-  "version": "2.6.2",
+  "version": "2.6.3",
   "description": "쿠팡플레이·넷플릭스 한국어+영어 이중자막, 일본어 자막, 감정 연기 AI 더빙(실험), ChatGPT 표현 설명.",
   "permissions": [
     "webRequest",

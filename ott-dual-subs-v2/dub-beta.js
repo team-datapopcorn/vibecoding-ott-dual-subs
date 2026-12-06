@@ -13,6 +13,8 @@
   const CONCURRENCY = 2;
   const DUCK_VOLUME = 0.25;
   const MAX_RATE = 1.35;
+  const MAX_SPEECH_RATE = 2.5;
+  const LEAD_SKIP = 0.06;
   const STOP_CODES = new Set(['USER_LIMIT', 'DAILY_LIMIT', 'FORBIDDEN_ORIGIN', 'UNSUPPORTED_LANG']);
 
   function cleanText(text) {
@@ -24,10 +26,14 @@
       .slice(0, 300);
   }
 
-  function playbackRate(duration, start, end) {
-    if (!duration) return 1;
-    const room = Math.max(0.6, end - start + 0.4);
-    return Math.min(MAX_RATE, Math.max(1, duration / room));
+  // 영상 배속(예: 1.5배)을 반영한다. 자막 시간은 영상 시간 기준이라, 실제로 남은 시간은 배속만큼 짧아진다(2026-12-06).
+  function playbackRate(duration, start, end, videoRate = 1) {
+    const speed = Number.isFinite(videoRate) && videoRate > 0 ? videoRate : 1;
+    const floor = Math.max(1, speed);
+    const ceil = Math.min(MAX_SPEECH_RATE, Math.max(MAX_RATE, speed * MAX_RATE));
+    if (!duration || !Number.isFinite(duration)) return Math.min(ceil, floor);
+    const room = Math.max(0.6, end - start + 0.4) / speed;
+    return Math.min(ceil, Math.max(floor, duration / room));
   }
 
   /**
@@ -41,6 +47,7 @@
     let state = 'idle';
     let code = '';
     let current = null;
+    let currentSpeed = 0;
     let lastKey = '';
     let ducked = false;
     let baseVolume = 1;
@@ -97,11 +104,20 @@
         const bytes = Uint8Array.from(atob(res.audio), (c) => c.charCodeAt(0));
         const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/mpeg' }));
         const audio = new Audio(url);
-        const clip = { state: 'ready', url, audio, duration: 0 };
-        audio.addEventListener('loadedmetadata', () => { clip.duration = audio.duration || 0; }, { once: true });
+        // 길이를 알아야 배속을 맞출 수 있어서, 메타데이터를 읽은 뒤에 준비 완료로 본다.
+        const clip = { state: 'loading', url, audio, duration: 0 };
+        const markReady = () => {
+          if (clip.state !== 'loading') return;
+          clip.duration = Number.isFinite(audio.duration) ? audio.duration : 0;
+          clip.state = 'ready';
+          if (state !== 'limit') setState('ready');
+        };
+        audio.addEventListener('loadedmetadata', markReady, { once: true });
+        audio.addEventListener('error', markReady, { once: true });
+        audio.preservesPitch = true;
         audio.preload = 'auto';
         clips.set(item.key, clip);
-        if (state !== 'limit') setState('ready');
+        setTimeout(markReady, 1500);
       } else {
         clips.set(item.key, { state: 'error' });
         if (STOP_CODES.has(res?.code)) setState('limit', res.code);
@@ -129,6 +145,12 @@
       if (!video) return;
       const time = video.currentTime;
       if (video.paused) { if (current) stopCurrent(); return; }
+      // 재생 중에 배속을 바꾸면 지금 나오는 더빙도 같은 비율로 바꾼다.
+      const speed = video.playbackRate || 1;
+      if (current && currentSpeed && speed !== currentSpeed) {
+        current.playbackRate = Math.min(MAX_SPEECH_RATE, Math.max(0.5, current.playbackRate * (speed / currentSpeed)));
+        currentSpeed = speed;
+      }
       prefetch(time);
       const now = getItems(time, time + 0.01).find((item) => time >= item.start && time < item.end);
       if (!now || now.key === lastKey || time - now.start > 1.0) return;
@@ -136,8 +158,9 @@
       if (!clip || clip.state !== 'ready') return;
       lastKey = now.key;
       stopCurrent();
-      clip.audio.currentTime = 0;
-      clip.audio.playbackRate = playbackRate(clip.duration || clip.audio.duration, now.start, now.end);
+      clip.audio.currentTime = LEAD_SKIP; // 음성 파일 앞의 짧은 무음(약 0.1초)을 건너뛴다
+      clip.audio.playbackRate = playbackRate(Math.max(0, (clip.duration || clip.audio.duration) - LEAD_SKIP), now.start, now.end, speed);
+      currentSpeed = speed;
       clip.audio.onended = () => { if (current === clip.audio) { current = null; duck(false); } };
       duck(true);
       current = clip.audio;
