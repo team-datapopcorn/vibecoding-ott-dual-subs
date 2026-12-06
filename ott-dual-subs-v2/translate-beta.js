@@ -221,13 +221,16 @@
   }
 
   // 어떤 줄을 무엇으로 채울지 결정한다. top = 위 줄(영어/일본어), bottom = 아래 줄(한국어)
-  function planLines({ koReal, enReal, subLang }) {
+  function planLines({ koReal, enReal, jaReal = false, subLang, pending = {} }) {
     const top = subLang === 'ja' ? 'ja' : 'en';
     let topPlan = null;
     // 위 줄은 실제 영어 자막이 있을 때만 쓴다. 한국어 자막을 거꾸로 번역한 영어·일본어는 실제 대사와 달라서 쓰지 않는다(2026-11-22 결정).
+    // 넷플릭스가 실제 일본어 자막을 주면 그걸 먼저 쓰고, 찾는 동안에는 영어 원문을 보여 준다(2026-12-06).
     if (top === 'en') topPlan = enReal ? { kind: 'real', from: 'en' } : null;
+    else if (jaReal) topPlan = { kind: 'real', from: 'ja' };
+    else if (pending.ja) topPlan = enReal ? { kind: 'real', from: 'en' } : null;
     else topPlan = enReal ? { kind: 'ai', from: 'en', to: 'ja' } : null;
-    const bottomPlan = koReal ? { kind: 'real', from: 'ko' } : enReal ? { kind: 'ai', from: 'en', to: 'ko' } : null;
+    const bottomPlan = koReal ? { kind: 'real', from: 'ko' } : enReal && !pending.ko ? { kind: 'ai', from: 'en', to: 'ko' } : null;
     return { top: topPlan, bottom: bottomPlan };
   }
 

@@ -90,7 +90,7 @@
       clips.set(item.key, { state: 'pending' });
       inflight += 1;
       let res;
-      try { res = await request({ type: 'DUB_LINE', lang, provider, text: item.text }); } catch { res = { ok: false, code: 'RUNTIME_ERROR' }; }
+      try { res = await request({ type: 'DUB_LINE', lang, provider, text: item.text, prev: item.prev || '', next: item.next || '' }); } catch { res = { ok: false, code: 'RUNTIME_ERROR' }; }
       inflight -= 1;
       if (myToken !== token) return;
       if (res?.ok && res.audio) {
@@ -169,14 +169,16 @@
     if (lang !== 'ko' && lang !== 'ja') return { ok: false, code: 'UNSUPPORTED_LANG' };
     if (!text) return { ok: false, code: 'BAD_TEXT' };
     const provider = message?.provider === 'typecast' ? 'typecast' : 'fish';
-    const key = provider + '|' + lang + '|' + text;
+    const prev = cleanText(message?.prev);
+    const next = cleanText(message?.next);
+    const key = provider + '|' + lang + '|' + prev + '|' + text + '|' + next;
     if (memory.has(key)) return { ok: true, audio: memory.get(key), cached: true };
     const iid = await getInstallId();
     try {
       const response = await fetchImpl(API_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ v: version, iid, lang, text, provider }),
+        body: JSON.stringify({ v: version, iid, lang, text, provider, prev, next }),
       });
       if (!response.ok) {
         let data = null;

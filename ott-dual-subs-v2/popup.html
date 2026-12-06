@@ -184,7 +184,7 @@
       <div style="display:flex;justify-content:space-between;align-items:center"><label for="sub-lang" style="font-size:13px;font-weight:700">위 줄 언어</label><span style="font-size:10px;color:#FFD54F;border:1px solid #FFD54F;border-radius:10px;padding:1px 7px">AI 자막 무료 베타</span></div>
       <select id="sub-lang" style="width:100%;background:#0d1117;color:#e0e0e0;border:1px solid #444;border-radius:5px;padding:7px;margin:7px 0 4px">
         <option value="en" selected>English · 영어 (원문 자막)</option>
-        <option value="ja">日本語 · 일본어 (영어 자막을 AI 번역)</option>
+        <option value="ja">日本語 · 일본어 (넷플릭스 일본어 자막 우선, 없으면 AI 번역)</option>
       </select>
       <p id="sub-lang-status" style="font-size:11px;color:#9be7a8;line-height:1.5;margin:2px 0"></p>
       <p style="font-size:10px;color:#a4afc0;line-height:1.5;margin-top:4px">위 줄에는 작품이 주는 실제 영어 자막만 보여줘요. 영어 자막이 없는 작품은 위 줄을 비워 둬요. 한국어 자막이 없으면 영어 자막을 AI로 번역해 아래 줄을 채우고, 일본어를 고르면 영어 자막을 일본어로 바꿔 보여줘요. 이때만 자막 문장을 데이터팝콘 번역 서버(Google Gemini)로 보내고, 만든 자막은 브라우저와 서버에 저장해 다시 만들지 않아요. 베타 기간 무료, 하루 한도가 있어요.</p>
@@ -198,10 +198,10 @@
         <option value="ja">日本語 더빙 (위 줄이 일본어일 때)</option>
       </select>
       <select id="dub-voice" style="width:100%;background:#0d1117;color:#e0e0e0;border:1px solid #444;border-radius:5px;padding:7px;margin:0 0 4px">
-        <option value="fish" selected>목소리: Fish Audio 무료 모델</option>
-        <option value="typecast">목소리: Typecast (하루 150줄)</option>
+        <option value="typecast" selected>목소리: Typecast · 감정 연기 (하루 150줄)</option>
+        <option value="fish">목소리: Fish Audio 무료 모델</option>
       </select>
-      <p style="font-size:10px;color:#a4afc0;line-height:1.5;margin-top:4px">자막 문장을 AI 음성으로 읽어 줘요. 원래 목소리는 지울 수 없어서, 더빙이 나오는 동안 영상 소리를 25%로 낮춰요. 켜면 자막 문장이 데이터팝콘 서버를 거쳐 고른 음성 서비스(Fish Audio 또는 Typecast)로 전송돼요.</p>
+      <p style="font-size:10px;color:#a4afc0;line-height:1.5;margin-top:4px">넷플릭스는 그 언어 더빙 음성이 있으면 넷플릭스 음성으로 바꿔 주고, 없을 때만 AI 음성으로 읽어 줘요. 원래 목소리는 지울 수 없어서, 더빙이 나오는 동안 영상 소리를 25%로 낮춰요. 켜면 자막 문장이 데이터팝콘 서버를 거쳐 고른 음성 서비스(Fish Audio 또는 Typecast)로 전송돼요.</p>
     </div>
 
     <!-- 자막 설정 -->
@@ -257,7 +257,7 @@
     </div>
   </div>
 
-  <div class="footer">v2.6.0 · 쿠팡플레이 / 넷플릭스 지원</div>
+  <div class="footer">v2.6.2 · 쿠팡플레이 / 넷플릭스 지원</div>
 
   <script src="converter.js"></script>
   <script src="annotation-status.js"></script>
