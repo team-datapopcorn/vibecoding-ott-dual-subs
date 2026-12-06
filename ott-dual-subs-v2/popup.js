@@ -96,7 +96,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     inlineNotes.checked = st?.inlineNotes !== false;
     subLangSelect.value = st?.subLang === 'ja' ? 'ja' : 'en';
     dubSelect.value = ['ko', 'ja'].includes(st?.dub) ? st.dub : 'off';
-    dubVoiceSelect.value = st?.dubVoice === 'typecast' ? 'typecast' : 'fish';
+    dubVoiceSelect.value = st?.dubVoice === 'fish' ? 'fish' : 'typecast';
     if (st) {
       if (st.enFontSize) { enSizeSlider.value = st.enFontSize; enSizeVal.textContent = st.enFontSize + 'px'; }
       if (st.koFontSize) { koSizeSlider.value = st.koFontSize; koSizeVal.textContent = st.koFontSize + 'px'; }

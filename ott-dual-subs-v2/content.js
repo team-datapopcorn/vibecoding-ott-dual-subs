@@ -40,6 +40,7 @@
   let isEnabled = false;
   let koCues = [];
   let enCues = [];
+  let jaCues = []; // 넷플릭스가 주는 실제 일본어 자막 (위 줄 日本語일 때)
   let overlayEl = null;
   let annotationController = null;
   let koTextEl = null;
@@ -63,7 +64,7 @@
     annotationDepth: 'medium',
     subLang: 'en', // 'en' = 영어 원문, 'ja' = 일본어 무료 베타(영어 자막을 AI 번역)
     dub: 'off', // 'off' | 'ko'(아래 줄 한국어) | 'ja'(위 줄 일본어) — AI 더빙 실험
-    dubVoice: 'fish', // 'fish'(Fish Audio 무료 모델) | 'typecast'(하루 줄 수 제한)
+    dubVoice: 'typecast', // 'typecast'(기본, 감정 연기) | 'fish'(Fish Audio 무료 모델)
   };
 
   // === AI 자막 생성·번역 (무료 베타) ===
@@ -89,26 +90,175 @@
   const topTranslator = betaApi ? betaApi.createTranslator({ request: betaRequest, onChange: () => { renderEpoch += 1; } }) : null;
   const bottomTranslator = betaApi ? betaApi.createTranslator({ request: betaRequest, onChange: () => { renderEpoch += 1; } }) : null;
 
+  // === 넷플릭스 우선 (2026-12-06) ===
+  // 넷플릭스는 작품마다 자막·더빙 음성이 많다. AI로 만들기 전에 넷플릭스 트랙부터 찾아 쓰고, 없을 때만 AI로 만든다.
+  const nf = {
+    checked: {}, // 언어 → 확인 끝
+    pending: {}, // 언어 → 확인 중 (그동안 AI를 시작하지 않는다)
+    extraUrls: new Set(), // 두 줄 자막 밖에서 따로 쓰는 자막 URL (일본어)
+    urlLang: new Map(), // URL → 판별한 언어
+    holdNew: null, // 트랙을 바꾸는 동안 새로 잡힌 URL은 판별 전까지 두 줄 자막에 넣지 않는다
+    jaUrl: '',
+    dub: { key: '', state: '', origAudioId: null },
+    notice: { text: '', until: 0 },
+  };
+  function baseLang(code) { return String(code || '').toLowerCase().split('-')[0]; }
+  function nfBridge(op, args = {}) {
+    if (PLATFORM !== 'netflix') return Promise.resolve(null);
+    return new Promise((resolve) => {
+      const id = 'ottds-' + Math.random().toString(36).slice(2);
+      const done = (result) => { window.removeEventListener('message', onMessage); clearTimeout(timer); resolve(result); };
+      const onMessage = (event) => { if (event.source === window && event.data && event.data.__ottDualSubs === 'res' && event.data.id === id) done(event.data.result); };
+      const timer = setTimeout(() => done(null), 3000);
+      window.addEventListener('message', onMessage);
+      window.postMessage({ __ottDualSubs: 'req', id, op, args }, location.origin);
+    });
+  }
+  function nfNotice(text) {
+    nf.notice = { text, until: Date.now() + 7000 };
+    renderEpoch += 1;
+    setTimeout(() => { renderEpoch += 1; }, 7100);
+  }
+  function backgroundSources() {
+    return new Promise((resolve) => {
+      try { chrome.runtime.sendMessage({ type: 'GET_MY_SUBTITLES' }, (res) => { void chrome.runtime.lastError; resolve((res && res.subtitles) || []); }); } catch { resolve([]); }
+    });
+  }
+  async function cuesFromUrl(url, format) {
+    const text = await (await fetch(url)).text();
+    return (format || detectFormat(text)) === 'ttml' ? parseTTML(text) : parseVTT(text);
+  }
+  async function langOfUrl(source) {
+    if (nf.urlLang.has(source.url)) return nf.urlLang.get(source.url);
+    let lang = '';
+    try {
+      const cues = await cuesFromUrl(source.url, source.format);
+      if (cues.length) lang = betaApi ? betaApi.detectLang(cues) : (isKorean(cues) ? 'ko' : 'en');
+    } catch {}
+    nf.urlLang.set(source.url, lang);
+    return lang;
+  }
+  // 넷플릭스 자막 트랙을 잠깐 그 언어로 바꿔 자막 파일을 받게 한 뒤 원래 트랙으로 돌린다.
+  // 넷플릭스 기본 자막은 이중자막이 가리고 있어서 바뀌는 게 화면에 보이지 않는다.
+  async function loadNetflixText(lang) {
+    const info = await nfBridge('tracks');
+    if (!info?.ok) return null;
+    const track = info.text.find((t) => !t.none && !t.forced && !t.image && baseLang(t.lang) === lang);
+    if (!track) return null;
+    const known = await backgroundSources();
+    for (const source of known) if ((await langOfUrl(source)) === lang) return source.url;
+    nf.holdNew = new Set(known.map((s) => s.url));
+    const previous = info.currentText;
+    let found = '';
+    try {
+      if (previous?.id !== track.id) await nfBridge('setText', { id: track.id });
+      for (let i = 0; i < 20 && !found; i++) {
+        await new Promise((r) => setTimeout(r, 500));
+        for (const source of await backgroundSources()) {
+          if (nf.holdNew.has(source.url)) continue;
+          if ((await langOfUrl(source)) === lang) { found = source.url; break; }
+        }
+      }
+    } finally {
+      if (previous && previous.id !== track.id) await nfBridge('setText', { id: previous.id });
+      nf.holdNew = null;
+    }
+    return found || null;
+  }
+  async function releaseHeldSources() {
+    const subs = await backgroundSources();
+    if (!subs.length) return;
+    const changed = applySubtitleSourceUpdate(subs.map((s) => s.url), subs.map((s) => s.format), 'netflix-track');
+    if (changed && isEnabled) reloadActiveSubtitles('netflix-track').catch(() => {});
+  }
+  // 한국어·영어 중 하나만 잡혔을 때: 넷플릭스에 그 언어 자막이 있으면 받아서 두 줄 자막에 넣는다.
+  async function ensureNetflixCore(lang) {
+    if (PLATFORM !== 'netflix' || nf.checked[lang] || nf.pending[lang]) return;
+    nf.pending[lang] = true;
+    let url = null;
+    try { url = await loadNetflixText(lang); } catch {}
+    nf.pending[lang] = false;
+    nf.checked[lang] = true;
+    if (url) nfNotice(`넷플릭스 ${lang === 'ko' ? '한국어' : '영어'} 자막을 찾아 썼어요`);
+    await releaseHeldSources();
+    syncTranslation();
+  }
+  // 위 줄 日本語: 넷플릭스 일본어 자막이 있으면 그걸 쓰고, 없을 때만 영어 자막을 AI로 번역한다.
+  async function ensureNetflixJa() {
+    if (PLATFORM !== 'netflix' || nf.checked.ja || nf.pending.ja) return;
+    nf.pending.ja = true;
+    try {
+      const url = nf.jaUrl || await loadNetflixText('ja');
+      if (url) {
+        nf.jaUrl = url;
+        nf.extraUrls.add(url);
+        jaCues = await cuesFromUrl(url, 'ttml').catch(() => []);
+        if (jaCues.length) nfNotice('넷플릭스 일본어 자막을 써요');
+      }
+    } catch {}
+    nf.pending.ja = false;
+    nf.checked.ja = true;
+    await releaseHeldSources();
+    syncTranslation();
+  }
+  // 더빙: 원래 음성이 그 언어면 그대로 듣고, 넷플릭스 더빙 음성이 있으면 그 음성으로 바꾼다. 둘 다 없을 때만 AI 더빙.
+  function syncNetflixDub(want) {
+    const key = want + '|' + location.pathname;
+    if (nf.dub.key === key) return;
+    nf.dub.key = key;
+    if (!want) {
+      nf.dub.state = '';
+      if (nf.dub.origAudioId) { const id = nf.dub.origAudioId; nf.dub.origAudioId = null; nfBridge('setAudio', { id }); }
+      return;
+    }
+    nf.dub.state = 'checking';
+    const name = want === 'ko' ? '한국어' : '일본어';
+    (async () => {
+      const info = await nfBridge('tracks');
+      if (nf.dub.key !== key) return;
+      const finish = (state, notice) => { nf.dub.state = state; if (notice) nfNotice(notice); syncDub(); };
+      if (!info?.ok || !info.audio.length) return finish('ai');
+      const original = info.audio.find((a) => a.native) || info.currentAudio;
+      if (baseLang(original?.lang) === want) {
+        if (nf.dub.origAudioId) { await nfBridge('setAudio', { id: nf.dub.origAudioId }); nf.dub.origAudioId = null; }
+        return finish('original', `원래 음성이 ${name}라 AI 더빙 없이 그대로 들어요`);
+      }
+      const dubTrack = info.audio.find((a) => baseLang(a.lang) === want && !a.description);
+      if (dubTrack) {
+        if (!nf.dub.origAudioId) nf.dub.origAudioId = info.currentAudio?.id || null;
+        const res = await nfBridge('setAudio', { id: dubTrack.id });
+        if (nf.dub.key !== key) return;
+        if (res?.ok) return finish('netflix', `넷플릭스 ${name} 더빙 음성으로 바꿨어요`);
+      }
+      if (nf.dub.origAudioId) { await nfBridge('setAudio', { id: nf.dub.origAudioId }); nf.dub.origAudioId = null; }
+      finish('ai', `넷플릭스에 ${name} 더빙이 없어 AI 더빙으로 읽어요`);
+    })();
+  }
+
   // === AI 더빙 (실험) ===
   const dubApi = globalThis.OTTDualSubsDubBeta;
   function dubPlan() {
     if (settings.dub === 'ko') return linePlan.bottom ? { plan: linePlan.bottom, translator: bottomTranslator, lang: 'ko' } : null;
-    if (settings.dub === 'ja' && linePlan.top?.to === 'ja') return { plan: linePlan.top, translator: topTranslator, lang: 'ja' };
+    if (settings.dub === 'ja' && (linePlan.top?.to === 'ja' || (linePlan.top?.kind === 'real' && linePlan.top.from === 'ja'))) return { plan: linePlan.top, translator: topTranslator, lang: 'ja' };
     return null;
   }
   function dubItems(from, to) {
     const target = dubPlan();
     if (!target) return [];
     const cues = sourceCues(target.plan.from);
+    const textOf = (i) => {
+      if (i < 0 || i >= cues.length || !dubApi) return '';
+      return dubApi.cleanText(target.plan.kind === 'real' ? cues[i].text : target.translator?.textAt(i));
+    };
     const out = [];
     for (let i = 0; i < cues.length; i++) {
       const cue = cues[i];
       if (cue.endTime <= from) continue;
       if (cue.startTime >= to) break;
-      const raw = target.plan.kind === 'real' ? cue.text : target.translator?.textAt(i);
-      const text = dubApi ? dubApi.cleanText(raw) : '';
+      const text = textOf(i);
       if (!text) continue;
-      out.push({ key: target.lang + ':' + cue.startTime.toFixed(2) + ':' + text, text, start: cue.startTime, end: cue.endTime });
+      // 감정 연기를 위해 앞뒤 대사를 함께 보낸다.
+      out.push({ key: target.lang + ':' + cue.startTime.toFixed(2) + ':' + text, text, prev: textOf(i - 1), next: textOf(i + 1), start: cue.startTime, end: cue.endTime });
     }
     return out;
   }
@@ -120,7 +270,11 @@
   }) : null;
   function syncDub() {
     if (!dubber) return;
-    dubber.setLang(isEnabled && dubPlan() ? dubPlan().lang : '', settings.dubVoice);
+    if (PLATFORM === 'netflix') {
+      syncNetflixDub(isEnabled && (settings.dub === 'ko' || settings.dub === 'ja') ? settings.dub : '');
+      if (['checking', 'original', 'netflix'].includes(nf.dub.state)) { dubber.setLang(''); return; }
+    }
+    dubber.setLang(isEnabled && dubPlan() ? dubPlan().lang : '', settings.dubVoice === 'fish' ? 'fish' : 'typecast');
   }
 
   function betaLang() {
@@ -132,7 +286,7 @@
   }
 
   function sourceCues(lang) {
-    return lang === 'ko' ? koCues : enCues;
+    return lang === 'ko' ? koCues : lang === 'ja' ? jaCues : enCues;
   }
 
   function syncOne(translator, plan) {
@@ -149,8 +303,13 @@
   }
 
   function syncTranslation() {
+    if (PLATFORM === 'netflix' && isEnabled) {
+      if (!koCues.length && enCues.length) ensureNetflixCore('ko');
+      if (!enCues.length && koCues.length) ensureNetflixCore('en');
+      if (settings.subLang === 'ja' && !jaCues.length) ensureNetflixJa();
+    }
     linePlan = betaApi
-      ? betaApi.planLines({ koReal: koCues.length > 0, enReal: enCues.length > 0, subLang: settings.subLang })
+      ? betaApi.planLines({ koReal: koCues.length > 0, enReal: enCues.length > 0, jaReal: jaCues.length > 0, subLang: settings.subLang, pending: nf.pending })
       : { top: enCues.length ? { kind: 'real', from: 'en' } : null, bottom: koCues.length ? { kind: 'real', from: 'ko' } : null };
     if (!annotationsAllowed()) annotationController?.clear();
     syncOne(topTranslator, linePlan.top);
@@ -161,7 +320,7 @@
 
   // 영어 표현 주석은 실제 영어·한국어 자막이 모두 있고 위 줄이 영어 원문일 때만 쓴다.
   function annotationsAllowed() {
-    return linePlan.top?.kind === 'real' && linePlan.bottom?.kind === 'real';
+    return linePlan.top?.kind === 'real' && linePlan.top.from === 'en' && linePlan.bottom?.kind === 'real';
   }
 
   function aiStatusText(plan, status) {
@@ -187,6 +346,8 @@
         : dubStatus.state === 'error' ? 'AI 더빙 일부 실패' : ''
       : '';
     const parts = [
+      nf.notice.until > Date.now() ? nf.notice.text : '',
+      nf.pending.ja || nf.pending.ko || nf.pending.en || nf.dub.state === 'checking' ? '넷플릭스 자막·음성 확인 중' : '',
       aiStatusText(linePlan.top, topTranslator?.status()),
       aiStatusText(linePlan.bottom, bottomTranslator?.status()),
       dubText,
@@ -552,6 +713,7 @@
 
   function disableDualSubs() {
     dubber?.reset();
+    if (PLATFORM === 'netflix') syncNetflixDub('');
     annotationController?.destroy(); annotationController = null;
     isEnabled = false;
     loadRequestId += 1;
@@ -585,6 +747,10 @@
   }
 
   function applySubtitleSourceUpdate(urls, formats, reason) {
+    // 일본어처럼 따로 쓰는 자막과, 넷플릭스 트랙 확인 중에 새로 잡힌 자막은 두 줄 자막에 넣지 않는다.
+    const kept = (urls || []).map((url, i) => [url, (formats || [])[i]]).filter(([url]) => !nf.extraUrls.has(url) && !(nf.holdNew && !nf.holdNew.has(url)));
+    urls = kept.map((pair) => pair[0]);
+    formats = kept.map((pair) => pair[1]);
     const update = resolveSubtitleSourceUpdate(subtitleSignature, urls || [], formats || []);
 
     subtitleUrls = update.sources.map((source) => source.url);
@@ -618,6 +784,9 @@
 
   function resetPlaybackState(reason, resetBackground) {
     annotationController?.clear();
+    jaCues = [];
+    nf.checked = {}; nf.pending = {}; nf.extraUrls.clear(); nf.urlLang.clear(); nf.jaUrl = ''; nf.holdNew = null;
+    nf.dub = { key: '', state: '', origAudioId: null };
     loadRequestId += 1;
     subtitleUrls = [];
     subtitleFormats = [];
@@ -843,7 +1012,7 @@
     let lastBadgeText = '';
     let badgeShownAt = 0;
     let lastShowBadge = null;
-    const indexCache = { en: { cue: null, index: -1 }, ko: { cue: null, index: -1 } };
+    const indexCache = { en: { cue: null, index: -1 }, ko: { cue: null, index: -1 }, ja: { cue: null, index: -1 } };
 
     function cueIndex(lang, cue) {
       const slot = indexCache[lang];

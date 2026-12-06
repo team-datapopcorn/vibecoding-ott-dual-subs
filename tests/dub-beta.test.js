@@ -21,7 +21,7 @@ test('service worker handler validates input and caches by language and text', a
     calls++;
     const body = JSON.parse(init.body);
     assert.equal(url, dub.API_URL);
-    assert.deepEqual(Object.keys(body).sort(), ['iid', 'lang', 'provider', 'text', 'v']);
+    assert.deepEqual(Object.keys(body).sort(), ['iid', 'lang', 'next', 'prev', 'provider', 'text', 'v']);
     assert.ok(['fish', 'typecast'].includes(body.provider));
     return { ok: true, status: 200, headers: { get: () => 'drama-3' }, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer };
   };
@@ -43,4 +43,13 @@ test('fish and typecast clips are cached separately', async () => {
   await dub.handleDub({ lang: 'ko', text: '같은 문장', provider: 'typecast' }, ctx);
   await dub.handleDub({ lang: 'ko', text: '같은 문장', provider: 'typecast' }, ctx);
   assert.equal(calls, 2);
+});
+
+test('previous and next lines are cleaned and sent as acting context', async () => {
+  let body = null;
+  const fetchImpl = async (url, init) => { body = JSON.parse(init.body); return { ok: true, status: 200, headers: { get: () => '' }, arrayBuffer: async () => new Uint8Array([7]).buffer }; };
+  const ctx = { fetchImpl, getInstallId: async () => '00000000-0000-4000-8000-000000000003', version: 't' };
+  await dub.handleDub({ lang: 'ko', provider: 'fish', prev: '(총성) 엎드려!', text: '괜찮아?', next: '- 다쳤어' }, ctx);
+  assert.equal(body.prev, '엎드려!');
+  assert.equal(body.next, '다쳤어');
 });
