@@ -53,3 +53,12 @@ test('previous and next lines are cleaned and sent as acting context', async () 
   assert.equal(body.prev, '엎드려!');
   assert.equal(body.next, '다쳤어');
 });
+
+test('playbackRate follows the video speed (1.5x video speeds the voice up too)', () => {
+  assert.equal(dub.playbackRate(1.0, 10, 12, 1.5), 1.5);
+  assert.equal(+dub.playbackRate(3.0, 10, 12, 1.5).toFixed(3), 1.875);
+  assert.equal(+dub.playbackRate(9.0, 10, 12, 1.5).toFixed(3), 2.025);
+  assert.equal(dub.playbackRate(9.0, 10, 12, 3), 2.5);
+  assert.equal(dub.playbackRate(0, 10, 12, 1.5), 1.5);
+  assert.equal(dub.playbackRate(3.0, 10, 12), 1.25);
+});
