@@ -19,7 +19,7 @@
 
   function cleanText(text) {
     return String(text || '')
-      .replace(/\[[^\]]*\]|\([^)]*\)|（[^）]*）|♪/g, ' ')
+      .replace(/\[[^\]]*\]|\([^)]*\)|（[^）]*）|［[^］]*］|〔[^〕]*〕|♪|～/g, ' ')
       .replace(/^-\s*/gm, '')
       .replace(/\s+/g, ' ')
       .trim()

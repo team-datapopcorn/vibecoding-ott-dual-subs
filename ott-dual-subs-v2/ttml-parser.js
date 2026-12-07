@@ -147,13 +147,20 @@ function extractTTMLText(element) {
       const tag = node.localName.toLowerCase();
       if (tag === 'br') {
         text += '\n';
-      } else if (tag === 'span' || tag === 'i' || tag === 'b' || tag === 'u') {
+      } else if (tag === 'rt' || tag === 'rp' || isRubyText(node)) {
+        // 일본어 후리가나(읽는 법)는 본문에 붙이지 않는다.
+      } else if (tag === 'span' || tag === 'i' || tag === 'b' || tag === 'u' || tag === 'ruby' || tag === 'rb') {
         text += extractTTMLText(node);
       }
     }
   }
 
   return text.trim();
+}
+
+function isRubyText(node) {
+  const value = node.getAttribute('tts:ruby') || node.getAttributeNS('http://www.w3.org/ns/ttml#styling', 'ruby') || '';
+  return value === 'text' || value === 'textContainer';
 }
 
 /**

@@ -99,6 +99,8 @@
     urlLang: new Map(), // URL → 판별한 언어
     holdNew: null, // 트랙을 바꾸는 동안 새로 잡힌 URL은 판별 전까지 두 줄 자막에 넣지 않는다
     jaUrl: '',
+    added: [], // 넷플릭스 목록에서 직접 받은 한국어·영어 자막 { url, format }
+    queue: Promise.resolve(), // 트랙 확인은 한 번에 하나씩
     dub: { key: '', state: '', origAudioId: null },
     notice: { text: '', until: 0 },
   };
@@ -126,7 +128,12 @@
   }
   async function cuesFromUrl(url, format) {
     const text = await (await fetch(url)).text();
-    return (format || detectFormat(text)) === 'ttml' ? parseTTML(text) : parseVTT(text);
+    const kind = detectFormat(text) || format;
+    return kind === 'ttml' ? parseTTML(text) : parseVTT(text);
+  }
+  function netflixMovieId() {
+    const m = location.pathname.match(/\/watch\/(\d+)/);
+    return m ? m[1] : '';
   }
   async function langOfUrl(source) {
     if (nf.urlLang.has(source.url)) return nf.urlLang.get(source.url);
@@ -140,7 +147,27 @@
   }
   // 넷플릭스 자막 트랙을 잠깐 그 언어로 바꿔 자막 파일을 받게 한 뒤 원래 트랙으로 돌린다.
   // 넷플릭스 기본 자막은 이중자막이 가리고 있어서 바뀌는 게 화면에 보이지 않는다.
-  async function loadNetflixText(lang) {
+  // 넷플릭스에 그 언어 자막이 있으면 { url, format, via }를 돌려준다. 확인 순서:
+  // ① 재생 시작 때 넷플릭스가 받은 목록의 자막 주소 ② 이미 잡힌 자막 ③ 자막 트랙을 잠깐 바꿔 내려받기
+  function loadNetflixText(lang) {
+    const run = nf.queue.then(() => loadNetflixTextNow(lang));
+    nf.queue = run.catch(() => null);
+    return run;
+  }
+  async function loadNetflixTextNow(lang) {
+    const viaManifest = await nfBridge('textUrl', { lang, movieId: netflixMovieId() });
+    if (viaManifest?.ok && viaManifest.url) {
+      const cues = await cuesFromUrl(viaManifest.url, viaManifest.format).catch(() => []);
+      const detected = cues.length ? (betaApi ? betaApi.detectLang(cues) : '') : '';
+      if (cues.length && (!detected || detected === lang)) {
+        nf.urlLang.set(viaManifest.url, lang);
+        return { url: viaManifest.url, format: viaManifest.format, via: 'manifest', cues };
+      }
+    }
+    const url = await loadNetflixTextBySwitch(lang);
+    return url ? { url, format: 'ttml', via: 'switch' } : null;
+  }
+  async function loadNetflixTextBySwitch(lang) {
     const info = await nfBridge('tracks');
     if (!info?.ok) return null;
     const track = info.text.find((t) => !t.none && !t.forced && !t.image && baseLang(t.lang) === lang);
@@ -175,11 +202,12 @@
   async function ensureNetflixCore(lang) {
     if (PLATFORM !== 'netflix' || nf.checked[lang] || nf.pending[lang]) return;
     nf.pending[lang] = true;
-    let url = null;
-    try { url = await loadNetflixText(lang); } catch {}
+    let found = null;
+    try { found = await loadNetflixText(lang); } catch {}
+    if (found?.via === 'manifest' && !nf.added.some((s) => s.url === found.url)) nf.added.push({ url: found.url, format: found.format });
     nf.pending[lang] = false;
     nf.checked[lang] = true;
-    if (url) nfNotice(`넷플릭스 ${lang === 'ko' ? '한국어' : '영어'} 자막을 찾아 썼어요`);
+    if (found) nfNotice(`넷플릭스 ${lang === 'ko' ? '한국어' : '영어'} 자막을 찾아 썼어요`);
     await releaseHeldSources();
     syncTranslation();
   }
@@ -188,11 +216,11 @@
     if (PLATFORM !== 'netflix' || nf.checked.ja || nf.pending.ja) return;
     nf.pending.ja = true;
     try {
-      const url = nf.jaUrl || await loadNetflixText('ja');
-      if (url) {
-        nf.jaUrl = url;
-        nf.extraUrls.add(url);
-        jaCues = await cuesFromUrl(url, 'ttml').catch(() => []);
+      const found = nf.jaUrl ? { url: nf.jaUrl } : await loadNetflixText('ja');
+      if (found?.url) {
+        nf.jaUrl = found.url;
+        nf.extraUrls.add(found.url);
+        jaCues = found.cues || await cuesFromUrl(found.url, found.format).catch(() => []);
         if (jaCues.length) nfNotice('넷플릭스 일본어 자막을 써요');
       }
     } catch {}
@@ -749,9 +777,12 @@
   function applySubtitleSourceUpdate(urls, formats, reason) {
     // 일본어처럼 따로 쓰는 자막과, 넷플릭스 트랙 확인 중에 새로 잡힌 자막은 두 줄 자막에 넣지 않는다.
     const kept = (urls || []).map((url, i) => [url, (formats || [])[i]]).filter(([url]) => !nf.extraUrls.has(url) && !(nf.holdNew && !nf.holdNew.has(url)));
+    // 넷플릭스 목록에서 직접 받은 자막을 더한다(백그라운드는 이 주소를 모른다).
+    for (const source of nf.added) if (!kept.some((pair) => pair[0] === source.url)) kept.push([source.url, source.format]);
     urls = kept.map((pair) => pair[0]);
     formats = kept.map((pair) => pair[1]);
-    const update = resolveSubtitleSourceUpdate(subtitleSignature, urls || [], formats || []);
+    // 넷플릭스는 자막을 여러 개 잡을 수 있어서(한국어·영어·일본어) 마지막 2개만 남기면 한국어가 빠졌다. 모두 받아 언어로 고른다.
+    const update = resolveSubtitleSourceUpdate(subtitleSignature, urls || [], formats || [], PLATFORM === 'netflix' ? 8 : 2);
 
     subtitleUrls = update.sources.map((source) => source.url);
     subtitleFormats = update.sources.map((source) => source.format || 'vtt');
@@ -785,7 +816,7 @@
   function resetPlaybackState(reason, resetBackground) {
     annotationController?.clear();
     jaCues = [];
-    nf.checked = {}; nf.pending = {}; nf.extraUrls.clear(); nf.urlLang.clear(); nf.jaUrl = ''; nf.holdNew = null;
+    nf.checked = {}; nf.pending = {}; nf.extraUrls.clear(); nf.urlLang.clear(); nf.jaUrl = ''; nf.holdNew = null; nf.added = [];
     nf.dub = { key: '', state: '', origAudioId: null };
     loadRequestId += 1;
     subtitleUrls = [];
@@ -852,6 +883,7 @@
     for (const item of tagged) {
       if (item.lang === 'ko' && !koCues.length) koCues = item.cues;
       else if (item.lang === 'en' && !enCues.length) enCues = item.cues;
+      else if (item.lang === 'ja' && !jaCues.length) jaCues = item.cues; // 넷플릭스에서 잡힌 실제 일본어 자막
     }
     // 언어를 못 가린 트랙은 예전처럼 남은 자리에 넣는다.
     for (const item of tagged) {

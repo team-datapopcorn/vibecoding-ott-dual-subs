@@ -45,7 +45,7 @@ function parseVTT(vttText) {
     // 텍스트 추출 (HTML 태그 제거)
     const subtitleText = lines
       .slice(timecodeIndex + 1)
-      .map((line) => line.replace(/<\/?[^>]+>/g, '').trim())
+      .map((line) => line.replace(/<rt>[\s\S]*?<\/rt>|<rp>[\s\S]*?<\/rp>/g, '').replace(/<\/?[^>]+>/g, '').replace(/&lrm;|&rlm;/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ').trim())
       .filter((line) => line.length > 0)
       .join('\n');
 
