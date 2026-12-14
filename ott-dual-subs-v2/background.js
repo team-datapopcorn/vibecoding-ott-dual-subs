@@ -241,7 +241,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 });
 
-importScripts('credential-reload.js', 'phrase-dictionary.js', 'study-ai.js', 'translate-beta.js', 'dub-beta.js');
+importScripts('credential-reload.js', 'phrase-dictionary.js', 'study-ai.js', 'translate-beta.js', 'dub-beta.js', 'ja-vocab.js');
 
 // 다른 언어 자막 무료 베타: 콘텐츠 스크립트의 번역 요청을 서버로 중계하고 결과를 로컬 캐시한다.
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -278,3 +278,73 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   })().then(sendResponse, () => sendResponse({ ok: false, code: 'NETWORK' }));
   return true;
 });
+
+// 일본어 단어 카드(JLPT): 일본어 대사 몇 줄을 서버로 보내 주요 단어를 받는다.
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type !== 'JA_VOCAB') return false;
+  if (!sender.tab) { sendResponse({ ok: false, code: 'FORBIDDEN' }); return false; }
+  globalThis.OTTDualSubsJaVocab.handleVocab(message, {
+    fetchImpl: (...args) => fetch(...args),
+    getInstallId: () => globalThis.OTTDualSubsTranslateBeta.installId(chrome.storage.local),
+    version: chrome.runtime.getManifest().version,
+  }).then(sendResponse, () => sendResponse({ ok: false, code: 'INTERNAL_ERROR' }));
+  return true;
+});
+
+// ---- 모든 사이트 영상 이중자막 (실험, 2026-12-07) ----
+// 팝업에서 켜면(모든 사이트 접근 권한을 받은 뒤) 쿠팡·넷플릭스 밖의 페이지에도 범용 자막 스크립트를 넣는다.
+const GENERIC_ID = 'ottds-generic';
+const GENERIC_FILES = ['vtt-parser.js', 'translate-beta.js', 'float-ui.js', 'generic-video.js'];
+async function genericRegistered() {
+  try { return (await chrome.scripting.getRegisteredContentScripts({ ids: [GENERIC_ID] })).length > 0; } catch { return false; }
+}
+async function setGeneric(on, tabId) {
+  if (on) {
+    const granted = await chrome.permissions.contains({ origins: ['<all_urls>'] });
+    if (!granted) return { ok: false, code: 'PERMISSION_REQUIRED' };
+    if (await genericRegistered()) await chrome.scripting.unregisterContentScripts({ ids: [GENERIC_ID] });
+    {
+      await chrome.scripting.registerContentScripts([{ id: GENERIC_ID, matches: ['<all_urls>'], excludeMatches: ['*://*.netflix.com/*', '*://*.coupangplay.com/*', '*://*.tving.com/*', '*://*.wavve.com/*'], js: GENERIC_FILES, allFrames: true, runAt: 'document_idle', persistAcrossSessions: true }]);
+    }
+    if (Number.isInteger(tabId)) { try { await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files: GENERIC_FILES }); } catch {} }
+  } else if (await genericRegistered()) {
+    await chrome.scripting.unregisterContentScripts({ ids: [GENERIC_ID] });
+  }
+  await chrome.storage.local.set({ genericVideo: on });
+  return { ok: true, on };
+}
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type !== 'GENERIC_SET' && message?.type !== 'GENERIC_STATUS') return false;
+  if (sender.id !== chrome.runtime.id || sender.tab) { sendResponse({ ok: false, code: 'FORBIDDEN' }); return false; }
+  (async () => {
+    if (message.type === 'GENERIC_STATUS') {
+      const { genericVideo } = await chrome.storage.local.get('genericVideo');
+      return { ok: true, on: Boolean(genericVideo) && await chrome.permissions.contains({ origins: ['<all_urls>'] }), registered: await genericRegistered() };
+    }
+    return setGeneric(Boolean(message.on), message.tabId);
+  })().then(sendResponse, () => sendResponse({ ok: false, code: 'INTERNAL_ERROR' }));
+  return true;
+});
+// 텍스트 트랙이 없는 플레이어(Video.js 등)의 .vtt 자막 파일을 대신 받아 준다. 페이지가 이미 받은 .vtt 주소만, 크기 제한.
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type !== 'GENERIC_FETCH_VTT') return false;
+  let url;
+  try { url = new URL(String(message.url || '')); } catch { sendResponse({ ok: false, code: 'BAD_URL' }); return false; }
+  if (!sender.tab || !/^https?:$/.test(url.protocol) || !/\.vtt$/i.test(url.pathname)) { sendResponse({ ok: false, code: 'FORBIDDEN' }); return false; }
+  (async () => {
+    const r = await fetch(url.href, { credentials: 'include' });
+    if (!r.ok) return { ok: false, code: 'HTTP_' + r.status };
+    const text = await r.text();
+    if (text.length > 2_000_000 || !/^\uFEFF?WEBVTT/.test(text)) return { ok: false, code: 'NOT_VTT' };
+    return { ok: true, text };
+  })().then(sendResponse, () => sendResponse({ ok: false, code: 'FETCH_FAILED' }));
+  return true;
+});
+// 업데이트·재시작 뒤에도 켜 둔 상태를 유지한다. 권한을 빼면 끈다.
+async function restoreGeneric() {
+  const { genericVideo } = await chrome.storage.local.get('genericVideo');
+  if (genericVideo) await setGeneric(true).catch(() => {});
+}
+chrome.runtime.onInstalled.addListener(() => { restoreGeneric(); });
+chrome.runtime.onStartup?.addListener(() => { restoreGeneric(); });
+chrome.permissions.onRemoved.addListener((p) => { if ((p.origins || []).includes('<all_urls>')) setGeneric(false).catch(() => {}); });

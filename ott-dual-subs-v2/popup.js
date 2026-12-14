@@ -12,6 +12,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const QUOTA_LABELS = [
     ['translate', '자막 AI 번역'],
     ['explain', '표현 설명 · ChatGPT'],
+    ['vocab', '일본어 단어 · ChatGPT'],
     ['fish', '더빙 · Fish 무료'],
     ['typecast', '더빙 · Typecast'],
   ];
@@ -70,6 +71,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   const subLangSelect = document.getElementById('sub-lang');
   const dubSelect = document.getElementById('dub-lang');
   const dubVoiceSelect = document.getElementById('dub-voice');
+  const jaVocabSelect = document.getElementById('ja-vocab');
+  jaVocabSelect.addEventListener('change', async () => {
+    const saved = await chrome.storage.local.get('dualSettings');
+    await chrome.storage.local.set({ dualSettings: { ...(saved.dualSettings || {}), jaVocab: jaVocabSelect.value } });
+    if (preferenceTab) chrome.tabs.sendMessage(preferenceTab.id, { type: 'UPDATE_SETTINGS', settings: { jaVocab: jaVocabSelect.value } }, () => void chrome.runtime.lastError);
+  });
   async function saveDub() {
     const patch = { dub: dubSelect.value, dubVoice: dubVoiceSelect.value };
     const saved = await chrome.storage.local.get('dualSettings');
@@ -97,6 +104,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     subLangSelect.value = st?.subLang === 'ja' ? 'ja' : 'en';
     dubSelect.value = ['ko', 'ja'].includes(st?.dub) ? st.dub : 'off';
     dubVoiceSelect.value = st?.dubVoice === 'fish' ? 'fish' : 'typecast';
+    jaVocabSelect.value = ['off', 'all', 'n4', 'n3', 'n2', 'n1'].includes(st?.jaVocab) ? st.jaVocab : 'n4';
     if (st) {
       if (st.enFontSize) { enSizeSlider.value = st.enFontSize; enSizeVal.textContent = st.enFontSize + 'px'; }
       if (st.koFontSize) { koSizeSlider.value = st.koFontSize; koSizeVal.textContent = st.koFontSize + 'px'; }
@@ -113,12 +121,54 @@ document.addEventListener('DOMContentLoaded', async () => {
   const isCoupang = tab?.url?.includes('coupangplay.com');
   const isNetflix = tab?.url?.includes('netflix.com');
   const isSupported = isCoupang || isNetflix;
+  const isTving = Boolean(tab?.url?.includes('tving.com')); // 타빙·웨이브는 '모든 사이트' 스크립트를 기본으로 쓴다
+  const isWavve = Boolean(tab?.url?.includes('wavve.com'));
+  const siteName = isTving ? '티빙' : isWavve ? '웨이브' : '';
   const platformName = isCoupang ? '쿠팡플레이' : isNetflix ? '넷플릭스' : '';
 
+  // --- 모든 사이트 영상 (실험) ---
+  const genericToggle = document.getElementById('generic-toggle');
+  const genericStatus = document.getElementById('generic-status');
+  chrome.runtime.sendMessage({ type: 'GENERIC_STATUS' }, (res) => { void chrome.runtime.lastError; genericToggle.checked = Boolean(res?.on); });
+  genericToggle.addEventListener('change', async () => {
+    const on = genericToggle.checked;
+    if (on) {
+      // 권한 요청은 클릭 직후 팝업에서 해야 한다.
+      let granted = false;
+      try { granted = await chrome.permissions.request({ origins: ['<all_urls>'] }); } catch {}
+      if (!granted) { genericToggle.checked = false; genericStatus.textContent = '권한을 허용해야 켤 수 있어요.'; return; }
+    }
+    chrome.runtime.sendMessage({ type: 'GENERIC_SET', on, tabId: tab?.id }, (res) => {
+      void chrome.runtime.lastError;
+      if (!res?.ok) { genericToggle.checked = !on; genericStatus.textContent = '설정을 바꾸지 못했어요.'; return; }
+      genericStatus.textContent = on ? '켰어요. 이 페이지 영상에 자막 트랙이 있으면 곧 한국어 자막이 나와요.' : '껐어요. 새로고침하면 사라져요.';
+      if (on && !isSupported) setTimeout(showGenericTab, 2500);
+    });
+  });
+  function showGenericTab() {
+    if (!tab?.id) return;
+    chrome.tabs.sendMessage(tab.id, { type: 'GET_DUAL_SUB_STATUS' }, (res) => {
+      if (chrome.runtime.lastError || !res?.generic) return;
+      dualSubToggle.disabled = false;
+      dualSubToggle.checked = res.enabled;
+      updatePreview(res.enabled);
+      const langName = (l) => (l === 'ko' ? '한국어' : l === 'ja' ? '일본어' : '영어');
+      if (res.site && res.subtitleCount === 2) statusText.textContent = `${res.site === 'wavve' ? '웨이브' : '티빙'} · 실제 자막 2개 (위 ${langName(res.srcLang)} · 아래 한국어)`;
+      else if (res.site && res.cues) statusText.textContent = `${res.site === 'wavve' ? '웨이브' : '티빙'} · ${langName(res.srcLang)} 자막 ${res.cues}줄 (나머지 줄은 AI 번역)`;
+      else if (res.site && !res.found) statusText.textContent = `${res.site === 'wavve' ? '웨이브' : '티빙'} · 영상을 재생하면 자막이 나와요`;
+      else if (!res.found) statusText.textContent = '이 페이지에서 재생 중인 영상을 찾지 못했어요';
+      else if (!res.cues) statusText.textContent = '영상에 자막 트랙이 없어요 (자막 CC를 먼저 켜 보세요)';
+      else statusText.textContent = `이 사이트 영상 · ${res.srcLang === 'ko' ? '한국어' : res.srcLang === 'ja' ? '일본어' : '영어'} 자막 ${res.cues}줄 감지`;
+      statusDot.className = 'status-dot ' + (res.cues ? 'active' : 'inactive');
+    });
+  }
+
   if (!tab || !isSupported) {
-    statusText.textContent = '지원 플랫폼이 아닙니다';
+    statusText.textContent = siteName ? `${siteName} · 자막 감지 중...` : '지원 플랫폼이 아닙니다';
     dualSubToggle.disabled = true;
-    previewBox.innerHTML = '<div class="preview-off">쿠팡플레이 또는 넷플릭스에서<br>영상을 재생해주세요</div>';
+    if (!siteName) previewBox.innerHTML = '<div class="preview-off">넷플릭스·티빙·웨이브·쿠팡플레이에서<br>영상을 재생해주세요</div>';
+    showGenericTab();
+    dualSubToggle.addEventListener('change', () => { chrome.tabs.sendMessage(tab.id, { type: 'TOGGLE_DUAL_SUBS', enabled: dualSubToggle.checked }, () => void chrome.runtime.lastError); updatePreview(dualSubToggle.checked); });
     return;
   }
 
@@ -239,6 +289,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       subLang: subLangSelect.value,
       dub: dubSelect.value,
       dubVoice: dubVoiceSelect.value,
+      jaVocab: jaVocabSelect.value,
     };
     chrome.storage.local.set({ dualSettings: settings });
     chrome.tabs.sendMessage(tab.id, { type: 'UPDATE_SETTINGS', settings }, () => void chrome.runtime.lastError);

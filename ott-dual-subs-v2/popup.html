@@ -145,8 +145,8 @@
 </head>
 <body>
   <div class="header">
-    <h1>OTT 이중자막</h1>
-    <p>한국어 + 영어 · 日本語 · AI 더빙(실험)</p>
+    <h1>Subtora <span style="font-size:12px;font-weight:600;opacity:.85">서브토라</span></h1>
+    <p>이중자막 · AI 번역 · 日本語 · AI 더빙 <span style="opacity:.7">(구 OTT 이중자막)</span></p>
   </div>
 
   <div class="content">
@@ -163,6 +163,16 @@
       <div style="display:flex;justify-content:space-between;align-items:baseline"><strong style="font-size:12px">오늘 무료 사용량</strong><span id="quota-reset" style="font-size:10px;color:#8b96a8"></span></div>
       <div id="quota-rows" style="margin-top:6px;font-size:11px;color:#b8c3d7">불러오는 중…</div>
     </div>
+    <!-- 모든 사이트 영상 (실험) -->
+    <div class="toggle-card" id="generic-card" style="padding:12px">
+      <div class="toggle-row">
+        <span class="label" style="font-size:13px">모든 사이트 영상에도 적용 <span style="font-size:10px;color:#FFD54F;border:1px solid #FFD54F;border-radius:10px;padding:1px 6px;margin-left:4px">실험</span></span>
+        <label class="switch"><input type="checkbox" id="generic-toggle"><span class="slider"></span></label>
+      </div>
+      <p id="generic-status" style="font-size:11px;color:#9be7a8;line-height:1.5;margin:4px 0 0"></p>
+      <p style="font-size:10px;color:#a4afc0;line-height:1.5;margin-top:4px">강의 사이트처럼 영상에 영어 자막(CC)이 들어 있으면, 그 아래에 한국어 자막을 AI로 만들어 보여줘요. 켤 때 크롬이 '모든 사이트 접근' 권한을 물어봐요. 자막 문장만 데이터팝콘 번역 서버로 보내요.</p>
+    </div>
+
     <!-- 이중자막 ON/OFF -->
     <div class="toggle-card">
       <div class="toggle-row">
@@ -185,6 +195,15 @@
       <select id="sub-lang" style="width:100%;background:#0d1117;color:#e0e0e0;border:1px solid #444;border-radius:5px;padding:7px;margin:7px 0 4px">
         <option value="en" selected>English · 영어 (원문 자막)</option>
         <option value="ja">日本語 · 일본어 (넷플릭스 일본어 자막 우선, 없으면 AI 번역)</option>
+      </select>
+      <label for="ja-vocab" style="font-size:11px;color:#b8c3d7;display:block;margin-top:6px">일본어 단어 카드 (JLPT)</label>
+      <select id="ja-vocab" style="width:100%;background:#0d1117;color:#e0e0e0;border:1px solid #444;border-radius:5px;padding:7px;margin:4px 0">
+        <option value="n4" selected>N4 이상 단어 (기초 단어는 빼기)</option>
+        <option value="n3">N3 이상 단어</option>
+        <option value="n2">N2 이상 단어</option>
+        <option value="n1">N1 단어만</option>
+        <option value="all">모든 단어</option>
+        <option value="off">끄기</option>
       </select>
       <p id="sub-lang-status" style="font-size:11px;color:#9be7a8;line-height:1.5;margin:2px 0"></p>
       <p style="font-size:10px;color:#a4afc0;line-height:1.5;margin-top:4px">위 줄에는 작품이 주는 실제 영어 자막만 보여줘요. 영어 자막이 없는 작품은 위 줄을 비워 둬요. 한국어 자막이 없으면 영어 자막을 AI로 번역해 아래 줄을 채우고, 일본어를 고르면 영어 자막을 일본어로 바꿔 보여줘요. 이때만 자막 문장을 데이터팝콘 번역 서버(Google Gemini)로 보내고, 만든 자막은 브라우저와 서버에 저장해 다시 만들지 않아요. 베타 기간 무료, 하루 한도가 있어요.</p>
@@ -257,7 +276,7 @@
     </div>
   </div>
 
-  <div class="footer">v2.6.4 · 쿠팡플레이 / 넷플릭스 지원</div>
+  <div class="footer">v2.8.0 로컬 테스트 · 쿠팡플레이 / 넷플릭스 지원</div>
 
   <script src="converter.js"></script>
   <script src="annotation-status.js"></script>

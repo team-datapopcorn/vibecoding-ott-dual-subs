@@ -1,18 +1,21 @@
 {
   "manifest_version": 3,
-  "name": "OTT 이중자막 (Dual Subs)",
-  "version": "2.6.4",
-  "description": "쿠팡플레이·넷플릭스 한국어+영어 이중자막, 일본어 자막, 감정 연기 AI 더빙(실험), ChatGPT 표현 설명.",
+  "name": "__MSG_extName__",
+  "version": "2.10.0",
+  "description": "__MSG_extDesc__",
   "permissions": [
     "webRequest",
     "storage",
-    "tabs"
+    "tabs",
+    "scripting"
   ],
   "host_permissions": [
     "*://*.coupangstreaming.com/*",
     "*://*.coupangplay.com/*",
     "*://*.nflxvideo.net/*",
-    "*://*.netflix.com/*"
+    "*://*.netflix.com/*",
+    "*://*.tving.com/*",
+    "*://*.wavve.com/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -32,6 +35,8 @@
         "annotations.js",
         "translate-beta.js",
         "dub-beta.js",
+        "ja-vocab.js",
+        "float-ui.js",
         "content.js"
       ],
       "run_at": "document_idle"
@@ -50,6 +55,8 @@
         "annotations.js",
         "translate-beta.js",
         "dub-beta.js",
+        "ja-vocab.js",
+        "float-ui.js",
         "content.js"
       ],
       "run_at": "document_idle"
@@ -64,6 +71,41 @@
       "world": "MAIN",
       "run_at": "document_start",
       "all_frames": false
+    },
+    {
+      "matches": [
+        "*://*.tving.com/*"
+      ],
+      "js": [
+        "tving-bridge.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_start",
+      "all_frames": false
+    },
+    {
+      "matches": [
+        "*://*.tving.com/*"
+      ],
+      "js": [
+        "vtt-parser.js",
+        "translate-beta.js",
+        "float-ui.js",
+        "generic-video.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "*://*.wavve.com/*"
+      ],
+      "js": [
+        "vtt-parser.js",
+        "translate-beta.js",
+        "float-ui.js",
+        "generic-video.js"
+      ],
+      "run_at": "document_idle"
     }
   ],
   "action": {
@@ -72,7 +114,8 @@
       "16": "icons/icon16.png",
       "48": "icons/icon48.png",
       "128": "icons/icon128.png"
-    }
+    },
+    "default_title": "Subtora"
   },
   "icons": {
     "16": "icons/icon16.png",
@@ -80,10 +123,13 @@
     "128": "icons/icon128.png"
   },
   "optional_host_permissions": [
-    "https://generativelanguage.googleapis.com/*"
+    "https://generativelanguage.googleapis.com/*",
+    "<all_urls>"
   ],
   "options_ui": {
     "page": "study-options.html",
     "open_in_tab": true
-  }
+  },
+  "short_name": "__MSG_extShortName__",
+  "default_locale": "en"
 }

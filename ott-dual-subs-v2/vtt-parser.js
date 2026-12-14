@@ -35,7 +35,7 @@ function parseVTT(vttText) {
 
     // 타임코드 파싱
     const timeMatch = lines[timecodeIndex].match(
-      /(\d{1,2}:?\d{2}:\d{2}[.,]\d{3})\s*-->\s*(\d{1,2}:?\d{2}:\d{2}[.,]\d{3})/
+      /((?:\d+:)?\d{1,2}:\d{2}[.,]\d{3})\s*-->\s*((?:\d+:)?\d{1,2}:\d{2}[.,]\d{3})/
     );
     if (!timeMatch) continue;
 

@@ -43,6 +43,8 @@
   let jaCues = []; // 넷플릭스가 주는 실제 일본어 자막 (위 줄 日本語일 때)
   let overlayEl = null;
   let annotationController = null;
+  let jaVocab = null; // 일본어 단어 카드
+  let jaVocabVisible = false;
   let koTextEl = null;
   let enTextEl = null;
   let videoEl = document.querySelector('video');
@@ -63,6 +65,7 @@
     inlineNotes: true,
     annotationDepth: 'medium',
     subLang: 'en', // 'en' = 영어 원문, 'ja' = 일본어 무료 베타(영어 자막을 AI 번역)
+    jaVocab: 'n4', // 일본어 단어 카드: off | all | n4 | n3 | n2 | n1 (그 급수 이상)
     dub: 'off', // 'off' | 'ko'(아래 줄 한국어) | 'ja'(위 줄 일본어) — AI 더빙 실험
     dubVoice: 'typecast', // 'typecast'(기본, 감정 연기) | 'fish'(Fish Audio 무료 모델)
   };
@@ -741,6 +744,7 @@
 
   function disableDualSubs() {
     dubber?.reset();
+    jaVocab?.hide(); jaVocabVisible = false;
     if (PLATFORM === 'netflix') syncNetflixDub('');
     annotationController?.destroy(); annotationController = null;
     isEnabled = false;
@@ -1002,10 +1006,16 @@
         }),
       });
     }
+    // 일본어 단어 카드 (JLPT)
+    jaVocab?.destroy(); jaVocab = null; jaVocabVisible = false;
+    if (globalThis.OTTDualSubsJaVocab) {
+      jaVocab = globalThis.OTTDualSubsJaVocab.createJaVocab({ container: videoContainer, lineEl: enTextEl, request: betaRequest, getFilter: () => settings.jaVocab || 'n4' });
+    }
     console.log(`[이중자막][${PLATFORM}] 오버레이 생성`);
   }
 
   function applySettings() {
+    jaVocab?.refilter();
     const dualOpt = document.getElementById('dual-sub-option');
     if (dualOpt) setInnerText(dualOpt, dualLabel());
     if (isEnabled && (koCues.length || enCues.length)) syncTranslation();
@@ -1118,6 +1128,25 @@
       } else {
         lastAnnotationCue = '';
       }
+      // 위 줄이 일본어면 그 대사의 주요 단어를 오른쪽에 보여 준다(JLPT 공부용).
+      if (jaVocab && top.lang === 'ja' && !top.pending && linePlan.top) {
+        const plan = linePlan.top;
+        const cues = sourceCues(plan.from);
+        const cue = findActiveCue(cues, time);
+        const index = cue ? cueIndex(plan.from, cue) : -1;
+        jaVocab.update(index, (i) => {
+          const c = cues[i];
+          if (!c) return null;
+          const ja = plan.kind === 'real' ? c.text : topTranslator?.textAt(i);
+          if (typeof ja !== 'string' || !ja) return null;
+          const ko = findActiveCue(koCues, c.startTime + Math.min(0.3, (c.endTime - c.startTime) / 2));
+          return { ja, ko: ko ? ko.text : '' };
+        }, cues.length);
+        jaVocabVisible = true;
+      } else if (jaVocabVisible) {
+        jaVocab?.hide();
+        jaVocabVisible = false;
+      }
       dubber?.tick();
       animFrameId = requestAnimationFrame(render);
     }
@@ -1189,6 +1218,21 @@
   videoObserver.observe(document.body, { childList: true, subtree: true });
 
   trackRouteChanges();
+
+  // 영상 위 플로팅 조작 바 (videospeed처럼)
+  if (globalThis.OTTDualSubsFloat) {
+    globalThis.OTTDualSubsFloat.createFloatUI({
+      // 넷플릭스는 /watch, 쿠팡플레이는 /play 화면에서만 띄운다(홈 미리보기 영상 제외).
+      getVideo: () => (/\/(watch|play)\//.test(location.pathname) ? (videoEl && videoEl.isConnected ? videoEl : document.querySelector('video')) : null),
+      getState: () => ({ enabled: isEnabled, subLang: settings.subLang, dub: settings.dub, jaVocab: settings.jaVocab, inlineNotes: settings.inlineNotes, enFontSize: settings.enFontSize, koFontSize: settings.koFontSize }),
+      onAction: (type, value) => {
+        if (type === 'toggle') { saveEnabled(Boolean(value)); value ? enableDualSubs() : disableDualSubs(); return; }
+        settings = { ...settings, ...value };
+        applySettings();
+        try { chrome.storage.local.set({ dualSettings: settings }); } catch {}
+      },
+    });
+  }
 
   console.log(`[이중자막] Content Script 로드 (${PLATFORM})`);
 })();
